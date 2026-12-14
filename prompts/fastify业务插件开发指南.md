@@ -768,46 +768,46 @@ fastify.post(
 
 #### 4.4 禁止进入 MCP（`x-mcp-deny`）
 
-宿主使用 `@kne/fastify-mcp`（≥0.1.8）时，会从 swagger / Fastify route schema 生成 catalog 与 allowlist。  
-**协议、登录注册、密钥签名等不应被 Agent 调用的接口**，须在 **operation 的 schema** 上声明拒绝，而不是改宿主 `recommendDeny` 路径列表。
+宿主使用 `@kne/fastify-mcp` 时，会从 swagger / Fastify route schema 生成 catalog 与 allowlist。  
+**不应被 Agent 调用的接口**，须在 **声明该路由的包 / 控制器** 的 operation schema 上写拒绝标记，**禁止**靠宿主 `recommendDeny` 路径 glob 一刀切（职责错位、易误伤）。
 
-在路由 schema 增加：
-
-```javascript
-'x-mcp-deny': true
-```
-
-亦可写 `mcp: { deny: true }`（与上等价）。mcp 会跳过 catalog，并拒绝写入 allowlist。
-
-控制器若使用 `fastify-plugin`，**禁止**用 `onRoute` 全局打标（会泄漏到宿主后续业务路由）。在包内提供 `withMcpDeny`，只包装需要拒绝的 schema：
+**约定**：在路由 schema（进入 OpenAPI 的那一层）直接增加：
 
 ```javascript
-// libs/utils/mcp-deny.js
-const withMcpDeny = (schema = {}) => Object.assign({}, schema, { 'x-mcp-deny': true });
-module.exports = { withMcpDeny };
-
-// controllers
-schema: withMcpDeny({
-  tags: ['账号'],
-  summary: '登录',
-  body: { /* ... */ },
-  response: { /* ... */ }
-})
+schema: {
+  'x-mcp-deny': true,
+  tags: ['…'],
+  summary: '…',
+  // body / query / response …
+}
 ```
 
-可选：包入口 `module.exports.withMcpDeny = ...`。
+亦可写 `mcp: { deny: true }`（与上等价，由 mcp 库识别）。
 
-| 场景 | 是否 `x-mcp-deny` |
-|------|-------------------|
-| OIDC 协议/管理、`/account/*` 登录注册验证码、签名密钥管理等 | **是** |
-| 业务可读查询（如 `getUserInfo`、项目列表）且希望 Agent 调用 | **否** |
-| 仅靠路径 glob 塞进宿主 `recommendDeny` | **不推荐** |
+`@kne/fastify-mcp`（≥0.1.8）会：
 
-注意：发版后宿主须升级对应插件与 mcp；种子 allowlist 脚本也应跳过 `x-mcp-deny`（可用 `isOperationMcpDenied`）；单测可断言须拒绝的路由带该字段、须开放的路由不带。
+- catalog / `listSwaggerOperations` 默认跳过此类 operation
+- allowlist 创建拒绝此类 operation
+
+控制器若使用 `fastify-plugin`，**禁止**用 `onRoute` 全局打标（会泄漏到宿主后续业务路由）。
+
+**打标原则**：按**能力风险**与**是否希望 Agent 调用**判断，在**声明该路由的模块**上逐条（或整组）写 `'x-mcp-deny': true`；不要用宿主 path glob 代替。
+
+- **应禁止**（命中即标）：认证 / 协议 / 会话类；密钥与明文 secret；免登录或等价提权令牌；面向第三方集成的开放 API 面（与 MCP `call_api` 职责重叠时整组禁）；无鉴权或仅签名校验的外部回调；会改资产、发信、批量破坏性写、管理面自身 REST（如 MCP allowlist / keys / 传输端点）等。
+- **默认可开放**（不打标）：产品明确希望 Agent 使用的只读查询与常规、可逆的业务写操作；同一资源下可按路由拆分（例如仅开放查询/重试，禁止创建/取消/回调）。
+- **例外**：原属禁止类别但产品要求开放 → 去掉该路由的标记，单测断言**不得**带 `x-mcp-deny`。
+
+**禁止的做法**：
+
+- 用宿主 `recommendDeny` 路径 glob 代替 schema 声明（联邦文档 / 前缀变化时易漏或误伤）
+- 在 `fastify-plugin` 里 `onRoute` 全局打标（污染后续宿主路由）
+- 只标同前缀下部分文件、漏掉其它控制器（整组能力须覆盖全部声明点）
+
+**注意**：swagger 会保留 `x-mcp-deny`；发版后宿主须升级对应插件与 `@kne/fastify-mcp`；已写入 allowlist 的旧行在升级后 invoke/catalog 仍会因 schema 拒绝而跳过。单测：须拒绝的路由 `schema['x-mcp-deny'] === true`；明确开放的不得带该字段。
 
 #### 4.5 文档完整性测试
 
-有测试的仓库加一条测试，遍历所有路由检查 `tags`、`summary`、`response[200].description` 与参数 `description`，防止后续新增路由漏写，写法见《单元测试编写指南》「4.8 OpenAPI 文档完整性测试」。须拒绝进 MCP 的路由额外断言 `x-mcp-deny === true`。
+有测试的仓库加一条测试，遍历所有路由检查 `tags`、`summary`、`response[200].description` 与参数 `description`，防止后续新增路由漏写，写法见《单元测试编写指南》「4.8 OpenAPI 文档完整性测试」。对**产品约定须拒绝进 MCP** 的路由额外断言 `x-mcp-deny === true`；对**约定须开放**的路由断言不得带该字段。
 
 ## 数据模型设计
 
