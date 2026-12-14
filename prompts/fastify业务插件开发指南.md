@@ -656,6 +656,7 @@ fastify.post('/create', {
 | `description` | 有关键行为、副作用、权限限制、易误用点时必填（如「会同时删除子节点」「仅租户管理员可调用」） |
 | 请求参数 | `body` / `query` / `params` / `headers` 中**每个属性**都要有 `description`，包括嵌套对象属性、`oneOf` / `anyOf` 分支里的属性；代码实际读取的参数必须在 schema 中声明 |
 | 响应 | 每个路由声明 `response[200]`，带 `description`，描述实际返回结构 |
+| `x-mcp-deny` | 协议 / 登录注册 / 密钥签名等**不应被 MCP Agent 调用**的接口必填 `true`（见 4.4）；业务可读查询默认不写 |
 
 - 无参数的路由不要写 `query: { type: 'object' }`：空对象会让 swagger 生成一个名为 `type` 的参数
 - 返回非 JSON（文件流、重定向、HTML、`reply.send(buffer)`）的路由不声明会干扰输出的 response schema，只在 `description` 中说明返回内容
@@ -765,9 +766,48 @@ fastify.post(
 - 补完后用 `fastify.inject` 对改动前后的响应拍快照（归一化 id / 时间 / token，比较时忽略键顺序），确认响应值一致
 - 补文档过程中发现的 bug 单独记录、单独修，不混进文档改动
 
-#### 4.4 文档完整性测试
+#### 4.4 禁止进入 MCP（`x-mcp-deny`）
 
-有测试的仓库加一条测试，遍历所有路由检查 `tags`、`summary`、`response[200].description` 与参数 `description`，防止后续新增路由漏写，写法见《单元测试编写指南》「4.8 OpenAPI 文档完整性测试」。
+宿主使用 `@kne/fastify-mcp`（≥0.1.8）时，会从 swagger / Fastify route schema 生成 catalog 与 allowlist。  
+**协议、登录注册、密钥签名等不应被 Agent 调用的接口**，须在 **operation 的 schema** 上声明拒绝，而不是改宿主 `recommendDeny` 路径列表。
+
+在路由 schema 增加：
+
+```javascript
+'x-mcp-deny': true
+```
+
+亦可写 `mcp: { deny: true }`（与上等价）。mcp 会跳过 catalog，并拒绝写入 allowlist。
+
+控制器若使用 `fastify-plugin`，**禁止**用 `onRoute` 全局打标（会泄漏到宿主后续业务路由）。在包内提供 `withMcpDeny`，只包装需要拒绝的 schema：
+
+```javascript
+// libs/utils/mcp-deny.js
+const withMcpDeny = (schema = {}) => Object.assign({}, schema, { 'x-mcp-deny': true });
+module.exports = { withMcpDeny };
+
+// controllers
+schema: withMcpDeny({
+  tags: ['账号'],
+  summary: '登录',
+  body: { /* ... */ },
+  response: { /* ... */ }
+})
+```
+
+可选：包入口 `module.exports.withMcpDeny = ...`。
+
+| 场景 | 是否 `x-mcp-deny` |
+|------|-------------------|
+| OIDC 协议/管理、`/account/*` 登录注册验证码、签名密钥管理等 | **是** |
+| 业务可读查询（如 `getUserInfo`、项目列表）且希望 Agent 调用 | **否** |
+| 仅靠路径 glob 塞进宿主 `recommendDeny` | **不推荐** |
+
+注意：发版后宿主须升级对应插件与 mcp；种子 allowlist 脚本也应跳过 `x-mcp-deny`（可用 `isOperationMcpDenied`）；单测可断言须拒绝的路由带该字段、须开放的路由不带。
+
+#### 4.5 文档完整性测试
+
+有测试的仓库加一条测试，遍历所有路由检查 `tags`、`summary`、`response[200].description` 与参数 `description`，防止后续新增路由漏写，写法见《单元测试编写指南》「4.8 OpenAPI 文档完整性测试」。须拒绝进 MCP 的路由额外断言 `x-mcp-deny === true`。
 
 ## 数据模型设计
 
