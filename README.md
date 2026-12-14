@@ -223,7 +223,7 @@
 - 多层认证中间件设计
 - Service 层设计规范
 - Controller 层路由约定
-- OpenAPI 文档规范（tags/summary/参数说明/响应 schema，补文档不改变行为）
+- OpenAPI 文档规范（tags/summary/参数说明/响应 schema，补文档不改变行为，`x-mcp-deny`）
 - 数据模型设计
 - WebSocket 插件开发模式
 - 回调注入模式
